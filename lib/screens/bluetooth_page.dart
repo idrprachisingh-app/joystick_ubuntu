@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
-import 'package:joy_stickcontroller/ble_service.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import '../ble_service.dart';
 
 class BluetoothPage extends StatefulWidget {
   const BluetoothPage({super.key});
@@ -11,192 +13,164 @@ class BluetoothPage extends StatefulWidget {
 }
 
 class _BluetoothPageState extends State<BluetoothPage> {
-  final BleService ble = BleService.I;
-
-  StreamSubscription<List<ScanResult>>? _scanSub;
-  StreamSubscription<bool>? _scanStateSub;
-
-  List<ScanResult> results = [];
+  final Map<DeviceIdentifier, ScanResult> results = {};
+  StreamSubscription<List<ScanResult>>? _sub;
   bool scanning = false;
-  bool connecting = false;
+  String? _status;
 
   @override
   void initState() {
     super.initState();
-
-    ble.init();
-
-    _scanSub = ble.scanResults.listen((list) {
-      setState(() => results = list);
-    });
-
-    _scanStateSub = ble.isScanning.listen((v) {
-      setState(() => scanning = v);
-    });
+    _initAndScan();
   }
 
   @override
   void dispose() {
-    _scanSub?.cancel();
-    _scanStateSub?.cancel();
+    stopScan();
     super.dispose();
   }
 
-  Future<void> _scan() async {
-    try {
-      await ble.startScan(timeout: const Duration(seconds: 12));
-    } catch (e) {
-      _snack("Scan failed: $e");
-    }
+  Future<void> _initAndScan() async {
+    await [
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      Permission.location,
+    ].request();
+
+    await startScan();
   }
 
-  Future<void> _connect(ScanResult r) async {
-    final deviceName =
-    r.device.platformName.isNotEmpty ? r.device.platformName : "Unknown Device";
-
-    setState(() => connecting = true);
+  Future<void> startScan() async {
+    results.clear();
+    if (mounted) setState(() {
+      scanning = true;
+      _status = "Scanning...";
+    });
 
     try {
-      await ble.connect(r.device);
-      if (!mounted) return;
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 5));
 
-      _snack("Connected: $deviceName");
-      Navigator.pop(context, ble.connectedDevice);
+      _sub?.cancel();
+      _sub = FlutterBluePlus.scanResults.listen((list) {
+        for (final r in list) {
+          if (r.device.platformName.isNotEmpty) {
+            results[r.device.remoteId] = r;
+          }
+        }
+        if (mounted) setState(() {});
+      });
+
+      await Future.delayed(const Duration(seconds: 5));
     } catch (e) {
-      _snack("Connection failed: $e");
-    } finally {
-      if (mounted) setState(() => connecting = false);
+      if (mounted) {
+        setState(() {
+          _status = "Scan Error: $e";
+        });
+      }
     }
+    stopScan();
   }
 
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg)),
-    );
+  Future<void> stopScan() async {
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+    _sub?.cancel();
+    _sub = null;
+    if (mounted) setState(() {
+      scanning = false;
+      _status = null;
+    });
+  }
+
+  Future<void> connectTo(BluetoothDevice d) async {
+    if (mounted) setState(() => _status = "Connecting to ${d.platformName}...");
+
+    try {
+      await stopScan();
+
+      if (BleManager().connectedDevice != null) {
+        await BleManager().disconnect();
+      }
+      await d.connect(timeout: const Duration(seconds: 15));
+
+
+      if (mounted) setState(() => _status = "Discovering services...");
+      final services = await d.discoverServices();
+
+      BluetoothCharacteristic? chosen;
+
+      for (final s in services) {
+        for (final c in s.characteristics) {
+          if (c.properties.write || c.properties.writeWithoutResponse) {
+            chosen = c;
+            break;
+          }
+        }
+        if (chosen != null) break;
+      }
+
+      if (chosen == null) {
+        await d.disconnect();
+        if (mounted) {
+          setState(() => _status = "No writable characteristic found");
+        }
+        return;
+      }
+
+      BleManager().connectedDevice = d;
+      BleManager().writeChar = chosen;
+
+      if (mounted) {
+        setState(() => _status = "Connected!");
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      try {
+        await d.disconnect();
+      } catch (_) {}
+      if (mounted) {
+        setState(() => _status = "Connection Failed: $e");
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final list = results.values.toList();
+
     return Scaffold(
-      backgroundColor: const Color(0xFF050505),
       appBar: AppBar(
-        title: const Text("Bluetooth (BLE)"),
-        backgroundColor: const Color(0xFF0B0B0B),
+        title: const Text("Bluetooth"),
         actions: [
-          if (scanning == true)
-            const Padding(
-              padding: EdgeInsets.only(right: 16),
-              child: Center(
-                child: SizedBox(
-                  height: 20,
-                  width: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            ),
           IconButton(
+            onPressed: scanning ? null : startScan,
             icon: const Icon(Icons.refresh),
-            onPressed: scanning ? null : _scan,
-          )
+          ),
         ],
       ),
       body: Column(
         children: [
-          const SizedBox(height: 10),
-
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 12),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.05),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withOpacity(0.08)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.bluetooth, color: Colors.white.withOpacity(0.7)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    connecting
-                        ? "Connecting..."
-                        : scanning
-                        ? "Scanning nearby devices..."
-                        : "Tap Scan to find devices",
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.7),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (ble.connectedDevice != null)
-                  Text(
-                    "CONNECTED",
-                    style: TextStyle(
-                      color: Colors.greenAccent.withOpacity(0.9),
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-              ],
-            ),
+          if (_status != null) Padding(
+            padding: const EdgeInsets.all(8.0),
+            child: Text(_status!),
           ),
-
-          const SizedBox(height: 10),
-
           Expanded(
-            child: results.isEmpty
-                ? Center(
-              child: Text(
-                "No devices found.\nPress Scan.",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white.withOpacity(0.4),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            )
-                : ListView.builder(
-              itemCount: results.length,
-              itemBuilder: (context, i) {
-                final r = results[i];
-                final name = r.device.platformName.isNotEmpty
-                    ? r.device.platformName
-                    : "Unknown Device";
+            child: ListView.builder(
+              itemCount: list.length,
+              itemBuilder: (_, i) {
+                final r = list[i];
+                final name = r.device.platformName.isEmpty ? "Unknown" : r.device.platformName;
 
                 return ListTile(
-                  leading: const Icon(Icons.bluetooth),
-                  iconColor: Colors.white.withOpacity(0.7),
-                  title: Text(
-                    name,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.85),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  subtitle: Text(
-                    r.device.remoteId.toString(),
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.4),
-                    ),
-                  ),
-                  trailing: Text(
-                    "${r.rssi} dBm",
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.55),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  onTap: connecting ? null : () => _connect(r),
+                  title: Text(name),
+                  subtitle: Text(r.device.remoteId.toString()),
+                  onTap: () => connectTo(r.device),
                 );
               },
             ),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: scanning || connecting ? null : _scan,
-        child: const Icon(Icons.search),
       ),
     );
   }

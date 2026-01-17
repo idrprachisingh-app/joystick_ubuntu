@@ -1,10 +1,10 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_stickcontroller/main.dart';
-import 'package:joy_stickcontroller/screens/controller_ui.dart';
-void main() {
-  testWidgets('App builds', (WidgetTester tester) async {
-    await tester.pumpWidget( ControllerUI());
-    expect(find.byType(ControllerUI), findsOneWidget);
 
+void main() {
+  testWidgets('App has a controller UI', (WidgetTester tester) async {
+    await tester.pumpWidget(const ControllerApp());
+    expect(find.byType(Scaffold), findsOneWidget);
   });
 }
