@@ -151,7 +151,7 @@ class _ControllerUIState extends State<ControllerUI> {
     return Scaffold(
       body: Stack(
         children: [
-          // ✅ FIXED SLIDERS: TOP LEFT & TOP RIGHT ANCHORED
+          // ✅ FIXED SLIDERS: Anchor to extreme corners, faced top
           _ArcSlider(enabled: powerOn && !hudEditMode, leftSide: true, value: arcLeft, onChanged: (v) => setState(() => arcLeft = v)),
           _ArcSlider(enabled: powerOn && !hudEditMode, leftSide: false, value: arcRight, onChanged: (v) => setState(() => arcRight = v)),
 
@@ -166,7 +166,6 @@ class _ControllerUIState extends State<ControllerUI> {
             child: _PowerBtn(isOn: powerOn, onTap: () => setState(() => powerOn = !powerOn)),
           ),
 
-          // LEFT TOGGLES: SW1 (3-pos logic)
           HudWrapper(
             item: hud["swLeft"]!, containerW: w, containerH: h, editMode: hudEditMode, moveEnabled: hudMoveEnabled, resizeEnabled: hudResizeEnabled,
             onChanged: (ni) => setState(() => hud["swLeft"] = ni),
@@ -186,7 +185,6 @@ class _ControllerUIState extends State<ControllerUI> {
             ]),
           ),
 
-          // RIGHT TOGGLES: SW4 (3-pos logic)
           HudWrapper(
             item: hud["swRight"]!, containerW: w, containerH: h, editMode: hudEditMode, moveEnabled: hudMoveEnabled, resizeEnabled: hudResizeEnabled,
             onChanged: (ni) => setState(() => hud["swRight"] = ni),
@@ -269,7 +267,7 @@ class _ControllerUIState extends State<ControllerUI> {
 }
 
 /* ============================================================
-    COMPONENTS (Strict Fixes for widgets.dart Crashes)
+    COMPONENTS (Assertion Error Fixes)
    ============================================================ */
 
 class _ArcSlider extends StatelessWidget {
@@ -284,7 +282,6 @@ class _ArcSlider extends StatelessWidget {
         final center = leftSide ? Offset(w * 0.04, 0) : Offset(w * 0.96, 0);
         final radius = min(w, 780) * 0.45;
 
-        // Start angle for left is different to ensure it calculates drag correctly
         final startAngle = leftSide ? 0.90 : 1.25;
         const sweepAngle = 1.0;
 
@@ -292,7 +289,6 @@ class _ArcSlider extends StatelessWidget {
         return Stack(children: [
           CustomPaint(painter: _ArcPainter(center: center, radius: radius, start: startAngle, sweep: sweepAngle, value: value)),
           if (enabled) Positioned.fill(child: GestureDetector(onPanUpdate: (d) {
-            // Corrected drag calculation for left-side slider
             final angle = atan2(d.localPosition.dy - center.dy, d.localPosition.dx - center.dx);
             onChanged(((angle - startAngle) / sweepAngle).clamp(0.0, 1.0));
           }, child: Container(decoration: const BoxDecoration(color: Colors.transparent)))),
@@ -309,9 +305,7 @@ class _ArcPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Rect.fromCircle(center: center, radius: radius);
-    // Draw base arc
     canvas.drawArc(rect, start, sweep, false, Paint()..style = PaintingStyle.stroke..strokeWidth = 8..color = Colors.white.withOpacity(0.04)..strokeCap = StrokeCap.round);
-    // Draw progress arc
     canvas.drawArc(rect, start, sweep * value, false, Paint()..style = PaintingStyle.stroke..strokeWidth = 10..color = const Color(0xFF35F6A3).withOpacity(0.4)..strokeCap = StrokeCap.round);
   }
   @override bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
@@ -332,7 +326,7 @@ class _JoystickState extends State<_Joystick> {
       width: 170, height: 170,
       decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Colors.white.withOpacity(0.05), // ✅ FIXED ASSERTION
+          color: Colors.white.withOpacity(0.05), // ✅ Color inside decoration
           border: Border.all(color: Colors.white.withOpacity(0.08), width: 2)
       ),
       child: GestureDetector(
@@ -340,6 +334,7 @@ class _JoystickState extends State<_Joystick> {
           setState(() {
             pos += d.delta;
             if (pos.distance > 75) pos = Offset.fromDirection(pos.direction, 75);
+            // Diagonal normalization
             double absX = pos.dx.abs(); double absY = pos.dy.abs();
             double maxComp = max(absX, absY);
             if (maxComp > 0) {
@@ -391,7 +386,7 @@ class _RoundBtn extends StatelessWidget {
         width: 80, height: 80,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: active ? Colors.cyan.withOpacity(0.3) : Colors.white.withOpacity(0.05), // ✅ FIXED ASSERTION
+          color: active ? Colors.cyan.withOpacity(0.3) : Colors.white.withOpacity(0.05), // ✅ Color inside decoration
           border: Border.all(color: active ? Colors.cyanAccent : Colors.white12, width: 2),
         ),
         child: Center(child: Text(label, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Colors.white70))),
@@ -399,112 +394,4 @@ class _RoundBtn extends StatelessWidget {
     );
   }
 }
-
-class HudWrapper extends StatefulWidget {
-  final HudItem item; final double containerW, containerH; final bool editMode, moveEnabled, resizeEnabled;
-  final ValueChanged<HudItem> onChanged; final Widget child;
-  const HudWrapper({super.key, required this.item, required this.containerW, required this.containerH, required this.editMode, required this.moveEnabled, required this.resizeEnabled, required this.onChanged, required this.child});
-  @override State<HudWrapper> createState() => _HudWrapperState();
-}
-
-class _HudWrapperState extends State<HudWrapper> {
-  double _initScale = 1.0;
-  @override
-  Widget build(BuildContext context) {
-    return Positioned(
-      left: widget.item.posPct.dx * widget.containerW,
-      top: widget.item.posPct.dy * widget.containerH,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onScaleStart: (_) => _initScale = widget.item.scale,
-        onScaleUpdate: widget.editMode ? (d) {
-          double nx = widget.item.posPct.dx, ny = widget.item.posPct.dy, ns = widget.item.scale;
-          if (widget.moveEnabled && d.pointerCount == 1) {
-            nx = (widget.item.posPct.dx + d.focalPointDelta.dx / widget.containerW).clamp(0.0, 0.95);
-            ny = (widget.item.posPct.dy + d.focalPointDelta.dy / widget.containerH).clamp(0.0, 0.95);
-          }
-          if (widget.resizeEnabled && d.pointerCount == 2) ns = (_initScale * d.scale).clamp(0.4, 4.0);
-          widget.onChanged(widget.item.copyWith(posPct: Offset(nx, ny), scale: ns));
-        } : null,
-        child: Transform.scale(scale: widget.item.scale, child: Container(decoration: BoxDecoration(border: widget.editMode ? Border.all(color: Colors.cyanAccent) : null), child: IgnorePointer(ignoring: widget.editMode, child: widget.child))),
-      ),
-    );
-  }
-}
-
-class _PowerBtn extends StatelessWidget {
-  final bool isOn; final VoidCallback onTap;
-  const _PowerBtn({required this.isOn, required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(onTap: onTap, child: AnimatedContainer(duration: const Duration(milliseconds: 200), padding: const EdgeInsets.all(12), decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: isOn ? const Color(0xFF35F6A3) : Colors.white10, width: 3), boxShadow: isOn ? [const BoxShadow(color: Color(0xFF35F6A3), blurRadius: 30)] : []), child: Icon(Icons.power_settings_new, color: isOn ? const Color(0xFF35F6A3) : Colors.white12, size: 42)));
-  }
-}
-
-class _LiveMonitor extends StatelessWidget {
-  final String data;
-  const _LiveMonitor({required this.data});
-  @override
-  Widget build(BuildContext context) {
-    return Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(10)), child: Text(data.trim(), style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Colors.cyanAccent)));
-  }
-}
-
-class _ActionChip extends StatelessWidget {
-  final String label; final bool active; final VoidCallback onTap;
-  const _ActionChip({required this.label, required this.active, required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return ActionChip(label: Text(label), onPressed: onTap, backgroundColor: active ? Colors.cyan.withOpacity(0.2) : Colors.white10);
-  }
-}
-
-class BluetoothPage extends StatefulWidget {
-  const BluetoothPage({super.key});
-  @override
-  State<BluetoothPage> createState() => _BluetoothPageState();
-}
-
-class _BluetoothPageState extends State<BluetoothPage> {
-  List<ScanResult> results = [];
-  bool scanning = false;
-  void _scan() async {
-    await [Permission.bluetoothScan, Permission.bluetoothConnect, Permission.location].request();
-    setState(() => scanning = true);
-    FlutterBluePlus.startScan(timeout: const Duration(seconds: 4));
-    FlutterBluePlus.scanResults.listen((l) => setState(() => results = l));
-    await Future.delayed(const Duration(seconds: 4));
-    if (mounted) setState(() => scanning = false);
-  }
-  @override void initState() { super.initState(); _scan(); }
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("System Link"), backgroundColor: Colors.black),
-      body: ListView.builder(
-        itemCount: results.length,
-        itemBuilder: (c, i) => ListTile(
-          title: Text(results[i].device.platformName.isEmpty ? "Unknown" : results[i].device.platformName),
-          onTap: () async {
-            await results[i].device.connect();
-            var srv = await results[i].device.discoverServices();
-            for (var s in srv) {
-              for (var char in s.characteristics) {
-                if (char.properties.write || char.properties.writeWithoutResponse) {
-                  BleManager().connectedDevice = results[i].device;
-                  BleManager().writeChar = char;
-                  Navigator.pop(context); return;
-                }
-              }
-            }
-          },
-        ),
-      ),
-    );
-  }
-}
-
-extension OffsetClamp on Offset {
-  Offset clamp(Offset min, Offset max) =>
-      Offset(dx.clamp(min.dx, max.dx), dy.clamp(min.dy, max.dy));
-}
+a
